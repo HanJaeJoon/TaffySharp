@@ -1,7 +1,9 @@
-## TaffySharp
+# TaffySharp
 
+[![NuGet](https://img.shields.io/nuget/v/TaffySharp)](https://www.nuget.org/packages/TaffySharp)
+[![NuGet Downloads](https://img.shields.io/nuget/dt/TaffySharp)](https://www.nuget.org/packages/TaffySharp)
 [![Build](https://github.com/HanJaeJoon/TaffySharp/actions/workflows/nuget-publish.yml/badge.svg)](https://github.com/HanJaeJoon/TaffySharp/actions/workflows/nuget-publish.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 TaffySharp is a UI layout engine implementing CSS Flexbox, CSS Grid and block layout (with floats).
 It is a pure C# port of [taffy](https://github.com/DioxusLabs/taffy) (Rust, MIT), ported from
