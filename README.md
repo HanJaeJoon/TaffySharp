@@ -7,7 +7,7 @@
 
 TaffySharp is a UI layout engine implementing CSS Flexbox, CSS Grid and block layout (with floats).
 It is a pure C# port of [taffy](https://github.com/DioxusLabs/taffy) (Rust, MIT), ported from
-[v0.15.1](https://github.com/DioxusLabs/taffy/tree/v0.15.1) (commit `0064bd5`). The port is released under the MIT license.
+[v0.15.1](https://github.com/DioxusLabs/taffy/tree/v0.15.1) (commit `0064bd5`), with the layout bug fixes of taffy 0.16.0 to 0.17.0 applied. The port is released under the MIT license.
 
 [Chorizite/TaffySharp](https://github.com/Chorizite/TaffySharp) on GitHub is a native binding to the Rust library;
 this project is an unrelated, fully managed port with no native dependency.

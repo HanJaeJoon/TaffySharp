@@ -4,6 +4,9 @@ Purpose: a regression check before releasing 0.1.1, not a search for new scenari
 against the published `TaffySharp 0.1.0` (nuget.org) and the unreleased `0.1.1` (packed from `main` at `50d63eb` into a
 local feed), and every output difference between the two was classified.
 
+The build tested here as 0.1.1 was released as 0.2.0: layout output changes in 18 of the 43 scenarios, so the
+maintainer chose a minor bump (see "0.1.1 or 0.2.0" below).
+
 Consumer: `%TEMP%\dogfood-TaffySharp-r2\Consumer` (`PackageReference`, `net10.0` and `net48`, own packages folder).
 It was written from the README, the CHANGELOG, `round1.md` and the package's XML docs and reflected surface only.
 The four outputs (`<version>-<tfm>.txt`, 3,513 lines each) and the diffs are in `%TEMP%\dogfood-TaffySharp-r2\out`.

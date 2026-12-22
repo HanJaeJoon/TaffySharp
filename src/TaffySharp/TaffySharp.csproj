@@ -5,7 +5,7 @@
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!-- Only the main entry points carry XML docs; the rest mirrors upstream taffy (see docs.rs/taffy) -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
@@ -33,7 +33,7 @@
 
   <ItemGroup>
     <!-- Generates the types newer C# features (init, required, etc.) need on netstandard at compile time (no runtime dependency) -->
-    <PackageReference Include="PolySharp" Version="1.15.0" PrivateAssets="all" Condition="$(TargetFramework.StartsWith('netstandard'))" />
+    <PackageReference Include="PolySharp" Version="1.17.1" PrivateAssets="all" Condition="$(TargetFramework.StartsWith('netstandard'))" />
     <!-- netstandard2.0 has no Span<T>/ReadOnlySpan<T> (inbox from 2.1) -->
     <PackageReference Include="System.Memory" Version="4.6.3" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
   </ItemGroup>
