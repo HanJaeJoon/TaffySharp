@@ -16,6 +16,7 @@
     <RepositoryUrl>https://github.com/HanJaeJoon/TaffySharp.git</RepositoryUrl>
     <PackageTags>layout, flexbox, css-grid, grid, block, taffy, ui, CSharp, .NET</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
     <RepositoryType>git</RepositoryType>
     <Copyright>Copyright (c) HanJaeJoon</Copyright>
     <PackageReleaseNotes>See https://github.com/HanJaeJoon/TaffySharp/blob/main/CHANGELOG.md</PackageReleaseNotes>
@@ -45,6 +46,7 @@
 
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\icon.png" Pack="true" PackagePath="\" />
   </ItemGroup>
 
 </Project>
