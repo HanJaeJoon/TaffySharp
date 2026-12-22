@@ -14,7 +14,7 @@ internal sealed class GridItem
     public NodeId Node;
 
     /// <summary>The order of the item in the children array. Used for sorting.</summary>
-    public ushort SourceOrder;
+    public uint SourceOrder;
 
     /// <summary>The item's definite row-start and row-end, as resolved by the placement algorithm (in origin-zero coordinates).</summary>
     public Line<OriginZeroLine> Row;
@@ -116,7 +116,7 @@ internal sealed class GridItem
     }
 
     /// <summary>Create a new item given a concrete style.</summary>
-    public static GridItem NewWithStyleAndOrder(NodeId node, IGridItemStyle style, AlignItems parentAlignItems, AlignItems parentJustifyItems, ushort sourceOrder)
+    public static GridItem NewWithStyleAndOrder(NodeId node, IGridItemStyle style, AlignItems parentAlignItems, AlignItems parentJustifyItems, uint sourceOrder)
     {
         Line<OriginZeroLine> unplaced = new(new OriginZeroLine(0), new OriginZeroLine(0));
         return new GridItem
@@ -683,10 +683,12 @@ internal sealed class GridItem
         // The content-based minimum size is additionally clamped by the sum of any fixed max track sizing
         // functions of the tracks the item spans. Note that this clamp does not apply to explicitly specified
         // preferred or minimum sizes, and that the argument to fit-content() does not clamp the content-based
-        // minimum size in the same way as a fixed max track sizing function. The clamp is a stretch fit into
-        // the limit, so it does not shrink the item below its padding + border.
+        // minimum size in the same way as a fixed max track sizing function. The clamp is a stretch fit of
+        // the item's margin box (including its baseline shim) into the limit, so it does not shrink the
+        // item below its padding + border.
         float? limit = SpannedFixedTrackLimit(axis, axisTracks, innerNodeSize.Get(axis), calc);
-        return minimumContribution.MaybeMin(limit is float l ? MathHelpers.Max(l, paddingBorderSize.Get(axis)) : null);
+        Size<float> margins = MarginsAxisSumsWithBaselineShims(gridAreaSize.Width, tree);
+        return minimumContribution.MaybeMin(limit is float l ? MathHelpers.Max(l - margins.Get(axis), paddingBorderSize.Get(axis)) : null);
     }
 
     /// <summary>Retrieve the item's minimum contribution from the cache or compute it using the provided parameters.</summary>

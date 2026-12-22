@@ -264,7 +264,7 @@ public static partial class Compute
             placements.Add(new InBothAbsAxis<Line<GenericGridPlacement<OriginZeroLine>>>(
                 nameResolver.ResolveColumnNames(childStyle.GridColumn).IntoOriginZero(explicitColCount),
                 nameResolver.ResolveRowNames(childStyle.GridRow).IntoOriginZero(explicitRowCount)));
-            items.Add(GridItem.NewWithStyleAndOrder(childNode, childStyle, alignItems, justifyItems, (ushort)index));
+            items.Add(GridItem.NewWithStyleAndOrder(childNode, childStyle, alignItems, justifyItems, (uint)index));
         }
 
         // 4. Implicit Grid: Estimate Track Counts

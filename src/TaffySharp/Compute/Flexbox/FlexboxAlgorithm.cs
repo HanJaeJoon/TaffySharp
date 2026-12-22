@@ -46,20 +46,41 @@ internal static partial class FlexboxAlgorithm
         Size<float?> styledBasedKnownDimensions =
             knownDimensions.Or(minMaxDefiniteSize.Or(clampedStyleSize).MaybeMax(paddingBorderSum));
 
-        // Short-circuit layout if the container's size is fully determined by the container's size and the run mode
-        // is ComputeSize (and thus the container's size is all that we're interested in)
-        if (runMode == RunMode.ComputeSize)
+        // Skip layout when both dimensions are known, or when only the known width was requested.
+        if (runMode == RunMode.ComputeSize
+            && styledBasedKnownDimensions.Width.HasValue
+            && (styledBasedKnownDimensions.Height.HasValue || inputs.Axis == RequestedAxis.Horizontal))
         {
-            if (styledBasedKnownDimensions.Width is float width && styledBasedKnownDimensions.Height is float height)
+            FlexDirection dir = style.FlexDirection;
+            float? crossSize = null;
+            if (styledBasedKnownDimensions.Cross(dir) is float knownCross)
             {
-                return LayoutOutput.FromOuterSize(new Size<float>(width, height));
+                Rect<float> inset = padding.Add(border);
+                float gutter = 0f;
+                if (style.Overflow.Main(dir) == Overflow.Scroll)
+                {
+                    gutter = style.ScrollbarWidth;
+                    if (dir.IsRow())
+                    {
+                        inset.Bottom += gutter;
+                    }
+                    else if (style.Direction.IsRtl())
+                    {
+                        inset.Left += gutter;
+                    }
+                    else
+                    {
+                        inset.Right += gutter;
+                    }
+                }
+
+                // Match full layout's rounding when subtracting the scrollbar gutter.
+                float floor = inset.CrossAxisSum(dir) - gutter;
+                crossSize = MathHelpers.Max(knownCross.MaybeClamp(minSize.Cross(dir), maxSize.Cross(dir)), floor);
             }
 
-            // We can also short-circuit if the width is known and only the width has been requested.
-            if (inputs.Axis == RequestedAxis.Horizontal && styledBasedKnownDimensions.Width is float onlyWidth)
-            {
-                return LayoutOutput.FromOuterSize(new Size<float>(onlyWidth, 0f));
-            }
+            Size<float> size = styledBasedKnownDimensions.WithCross(dir, crossSize).UnwrapOr(Size.Zero);
+            return LayoutOutput.FromOuterSize(size);
         }
 
         // Normalize the definiteness flags: they only apply to dimensions which were passed in as known
@@ -95,8 +116,7 @@ internal static partial class FlexboxAlgorithm
             tree.GetFlexboxContainerStyle(node),
             knownDimensions,
             inputs.KnownDimensionsAreDefinite,
-            parentSize,
-            inputs.AvailableSpace);
+            parentSize);
 
         // A container with no children has no flex items or lines, so its size follows directly
         // from its own style and the available space.
@@ -132,13 +152,7 @@ internal static partial class FlexboxAlgorithm
 
         // If container size is undefined, determine the container's main size
         // and then re-resolve gaps based on newly determined size
-        if (constants.NodeInnerSize.Main(constants.Dir) is float innerMainSize)
-        {
-            float outerMainSize = innerMainSize + constants.ContentBoxInset.MainAxisSum(constants.Dir);
-            constants.InnerContainerSize.SetMain(constants.Dir, innerMainSize);
-            constants.ContainerSize.SetMain(constants.Dir, outerMainSize);
-        }
-        else
+        if (constants.NodeOuterSize.Main(constants.Dir) is null)
         {
             // Sets constants.ContainerSize and constants.InnerContainerSize
             DetermineContainerMainSize(tree, availableSpace, flexLines, constants);
@@ -282,13 +296,7 @@ internal static partial class FlexboxAlgorithm
         FlexDirection dir = constants.Dir;
 
         Size<AvailableSpace> availableSpace = DetermineAvailableSpace(knownDimensions, inputs.AvailableSpace, constants);
-        if (constants.NodeInnerSize.Main(dir) is float innerMainSize)
-        {
-            float outerMainSize = innerMainSize + constants.ContentBoxInset.MainAxisSum(dir);
-            constants.InnerContainerSize.SetMain(dir, innerMainSize);
-            constants.ContainerSize.SetMain(dir, outerMainSize);
-        }
-        else
+        if (constants.NodeOuterSize.Main(dir) is null)
         {
             DetermineContainerMainSize(tree, availableSpace, new List<FlexLine>(), constants);
         }
@@ -319,8 +327,7 @@ internal static partial class FlexboxAlgorithm
         IFlexboxContainerStyle style,
         Size<float?> knownDimensions,
         Size<bool> knownDimensionsAreDefinite,
-        Size<float?> parentSize,
-        Size<AvailableSpace> availableSpace)
+        Size<float?> parentSize)
     {
         Func<object, float, float> calc = tree.ResolveCalcValue;
         FlexDirection dir = style.FlexDirection;
@@ -373,8 +380,8 @@ internal static partial class FlexboxAlgorithm
         Size<float?> nodeInnerSize = nodeOuterSize.MaybeSub(contentBoxInset.SumAxes());
         bool knownMainSizeIsDefinite = knownDimensionsAreDefinite.Main(dir);
         bool hasDefiniteMainSize = knownMainSizeIsDefinite && knownDimensions.Main(dir).HasValue;
-        bool hasDefiniteCrossSize = knownDimensionsAreDefinite.Cross(dir) && knownDimensions.Cross(dir).HasValue;
-        bool crossAxisAvailableSpaceIsDefinite = hasDefiniteCrossSize || availableSpace.Cross(dir).IsDefinite;
+        bool knownCrossSizeIsDefinite = knownDimensionsAreDefinite.Cross(dir);
+        bool hasDefiniteCrossSize = knownCrossSizeIsDefinite && knownDimensions.Cross(dir).HasValue;
         Size<float> gap = style.Gap.ResolveOrZero(nodeInnerSize.Or(new Size<float?>(0f, 0f)), calc);
 
         return new AlgoConstants
@@ -406,11 +413,13 @@ internal static partial class FlexboxAlgorithm
             NodeOuterSize = nodeOuterSize,
             NodeInnerSize = nodeInnerSize,
             KnownMainSizeIsDefinite = knownMainSizeIsDefinite,
+            KnownCrossSizeIsDefinite = knownCrossSizeIsDefinite,
             HasDefiniteMainSize = hasDefiniteMainSize,
             HasDefiniteCrossSize = hasDefiniteCrossSize,
-            CrossAxisAvailableSpaceIsDefinite = crossAxisAvailableSpaceIsDefinite,
-            ContainerSize = Size.Zero,
-            InnerContainerSize = Size.Zero,
+
+            // Keep the known outer main size rather than reconstructing it from the inner size.
+            ContainerSize = Size.Zero.WithMain(dir, nodeOuterSize.Main(dir) ?? 0f),
+            InnerContainerSize = Size.Zero.WithMain(dir, nodeInnerSize.Main(dir) ?? 0f),
         };
     }
 
@@ -440,11 +449,18 @@ internal static partial class FlexboxAlgorithm
         Func<object, float, float> calc = tree.ResolveCalcValue;
 
         // Percentage sizes of items resolve against the container's inner size, but only if that size
-        // is definite. A known main size which is derived from the container's own content is treated
-        // as indefinite here.
-        Size<float?> percentResolutionSize = constants.KnownMainSizeIsDefinite
-            ? constants.NodeInnerSize
-            : constants.NodeInnerSize.WithMain(constants.Dir, null);
+        // is definite. A known size which is derived from the container's own content is treated as
+        // indefinite here. (Only a height can be indefinite: a known width is always definite.)
+        Size<float?> percentResolutionSize = constants.NodeInnerSize;
+        if (!constants.KnownMainSizeIsDefinite)
+        {
+            percentResolutionSize.SetMain(constants.Dir, null);
+        }
+
+        if (!constants.KnownCrossSizeIsDefinite)
+        {
+            percentResolutionSize.SetCross(constants.Dir, null);
+        }
 
         List<FlexItem> flexItems = new(tree.ChildCount(node));
         int index = -1;
@@ -911,26 +927,39 @@ internal static partial class FlexboxAlgorithm
         return lines;
     }
 
-    /// <summary>Which of an item's known dimensions are definite, for the item's own percentage resolution.</summary>
+    /// <summary>
+    /// Compute whether each of an item's known dimensions should be treated as definite when performing
+    /// layout on the item.
+    /// </summary>
+    /// <remarks>
+    /// An item's width is always definite: it is resolved before the item's contents are laid out, so
+    /// percentage widths within the item always resolve against it.
+    ///
+    /// An item's height is only definite if:
+    ///   - It is the main size, and the container has a definite main size or the item's used flex basis
+    ///     is definite. See https://www.w3.org/TR/css-flexbox-1/#definite-sizes
+    ///   - It is the cross size, and the item is stretched (it stretches to the flex line, whose size is
+    ///     known by the time the item's final layout is performed) or its cross size style resolved to a
+    ///     definite size. Otherwise it is content-based and therefore indefinite.
+    /// </remarks>
     private static Size<bool> ItemKnownDimensionDefiniteness(AlgoConstants constants, FlexItem item)
     {
         FlexDirection dir = constants.Dir;
-        bool mainIsDefinite = constants.HasDefiniteMainSize || item.FlexBasisIsDefinite;
+        bool heightIsDefinite;
+        if (dir.IsRow())
+        {
+            bool hasCrossAutoMargins = item.MarginIsAuto.CrossStart(dir) || item.MarginIsAuto.CrossEnd(dir);
+            Dimension crossSize = item.SizeStyle.Cross(dir);
+            bool isStretched = !hasCrossAutoMargins
+                && (crossSize.IsStretch() || (item.AlignSelf == AlignItems.Stretch && crossSize.IsAuto()));
+            heightIsDefinite = isStretched || item.Size.Cross(dir).HasValue;
+        }
+        else
+        {
+            heightIsDefinite = constants.HasDefiniteMainSize || item.FlexBasisIsDefinite;
+        }
 
-        // An item's cross size is definite if it is stretched (it stretches to the flex line, whose
-        // size is known by the time the item's final layout is performed), or if its cross size style
-        // resolved to a definite size. Additionally, a non-stretched item's cross *width* is fit-content
-        // sized, and a size resolved by fit-content sizing against definite available space is itself
-        // definite (<https://www.w3.org/TR/css-sizing-3/#definite>). The same does not apply to cross
-        // heights, which are content-based and therefore indefinite when not stretched.
-        bool hasCrossAutoMargins = item.MarginIsAuto.CrossStart(dir) || item.MarginIsAuto.CrossEnd(dir);
-        Dimension crossSize = item.SizeStyle.Cross(dir);
-        bool isStretched = !hasCrossAutoMargins
-            && (crossSize.IsStretch() || (item.AlignSelf == AlignItems.Stretch && crossSize.IsAuto()));
-        bool crossIsDefinite = isStretched
-            || item.Size.Cross(dir).HasValue
-            || (!dir.IsRow() && constants.CrossAxisAvailableSpaceIsDefinite);
-        return new Size<bool>(true, true).WithMain(dir, mainIsDefinite).WithCross(dir, crossIsDefinite);
+        return new Size<bool>(true, heightIsDefinite);
     }
 
     /// <summary>The number of gaps between <paramref name="numItems"/> items, times the gap size.</summary>

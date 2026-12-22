@@ -717,9 +717,10 @@ public static partial class Compute
         // Resolve any sizing keywords (min-content, max-content, fit-content, fit-content(...),
         // stretch) in the size styles. An explicitly sized axis takes precedence over the
         // automatic size below.
+        bool keywordHeightIsMeasured = false;
         if (sizeStyle.Width.IsSizingKeyword() || sizeStyle.Height.IsSizingKeyword())
         {
-            SizingKeyword.ResolveAbsoluteSizingKeywords(
+            AbsoluteSizingKeywordsOutput keywordsOutput = SizingKeyword.ResolveAbsoluteSizingKeywords(
                 tree,
                 candidate.Node,
                 ref knownDimensions,
@@ -729,6 +730,7 @@ public static partial class Compute
                 margin,
                 SizingMode.ContentSize);
             knownDimensions = knownDimensions.MaybeApplyAspectRatio(aspectRatio).MaybeClamp(minSize, maxSize);
+            keywordHeightIsMeasured = keywordsOutput.HeightIsMeasured;
         }
 
         // Resolve automatic sizes https://www.w3.org/TR/css-position-3/#abspos-auto-size
@@ -771,6 +773,11 @@ public static partial class Compute
             }
         }
 
+        // A height that is measured from the box's content (rather than coming from its styles, its
+        // containing block, or an aspect ratio) is not definite: percentage heights of the box's
+        // children do not resolve against it.
+        bool heightIsDefinite = knownDimensions.Height.HasValue && !keywordHeightIsMeasured;
+
         Size<float> finalSize;
         if (knownDimensions.Width is float knownWidth && knownDimensions.Height is float knownHeight)
         {
@@ -793,7 +800,7 @@ public static partial class Compute
         LayoutInput layoutInput = new()
         {
             KnownDimensions = finalSize.AsOptions(),
-            KnownDimensionsAreDefinite = new(true, true),
+            KnownDimensionsAreDefinite = new(true, heightIsDefinite),
             ParentSize = areaSize.AsOptions(),
             AvailableSpace = availableSpace,
             SizingMode = SizingMode.ContentSize,
