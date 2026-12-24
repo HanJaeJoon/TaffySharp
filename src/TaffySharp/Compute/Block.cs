@@ -15,26 +15,49 @@ public sealed class BlockFormattingContext
 
 /// <summary>
 /// A mark of how many floats a Block Formatting Context held when it was taken. See <see cref="BlockContext.FloatMark"/>.
-/// (Upstream's public <c>FloatMark</c>; internal to keep the 0.1.0 public API.)
 /// </summary>
-internal readonly struct FloatMark
+public readonly struct FloatMark : IEquatable<FloatMark>
 {
     /// <summary>The number of left floats.</summary>
-    public readonly int Left;
+    internal readonly int Left;
     /// <summary>The number of right floats.</summary>
-    public readonly int Right;
+    internal readonly int Right;
 
-    public FloatMark(int left, int right)
+    internal FloatMark(int left, int right)
     {
         Left = left;
         Right = right;
     }
+
+    public bool Equals(FloatMark other) => Left == other.Left && Right == other.Right;
+
+    public override bool Equals(object? obj) => obj is FloatMark other && Equals(other);
+
+    public override int GetHashCode() => (Left, Right).GetHashCode();
+
+    public static bool operator ==(FloatMark a, FloatMark b) => a.Equals(b);
+
+    public static bool operator !=(FloatMark a, FloatMark b) => !a.Equals(b);
 }
 
 /// <summary>
 /// The view of a <see cref="BlockFormattingContext"/> from one block container within it: the container's offset
 /// from the formatting context root and its horizontal insets.
 /// </summary>
+/// <remarks>
+/// <para>
+/// A node of a custom tree gets its context in <see cref="ILayoutBlockContainer.ComputeBlockChildLayout"/>, to
+/// place its own floats and to lay its content (lines of text) out around the floats of the formatting context.
+/// A <see cref="TaffyTree"/> measure function does not get one. Positions are relative to the node's border box:
+/// call <see cref="ApplyContentBoxInset(FloatInsets)"/> with the node's padding and border first.
+/// </para>
+/// <para>
+/// The context is <see langword="null"/> when the node does not share its parent's formatting context (it is
+/// floated or out of flow, or establishes its own), and when a parent only measures it. Such a node makes its own
+/// <see cref="BlockFormattingContext"/>, calls <see cref="SetWidth"/> on the root context and adds
+/// <see cref="FloatedContentHeightContribution"/> to its height.
+/// </para>
+/// </remarks>
 public sealed class BlockContext
 {
     private readonly BlockFormattingContext _bfc;
@@ -59,7 +82,8 @@ public sealed class BlockContext
     /// <summary>Create a context for a child block container of this context's container.</summary>
     public BlockContext SubContext(float additionalYOffset, float[] insets) => SubContext(additionalYOffset, FloatInsets.FromArray(insets));
 
-    internal BlockContext SubContext(float additionalYOffset, FloatInsets insets)
+    /// <summary>Create a context for a child block container of this context's container.</summary>
+    public BlockContext SubContext(float additionalYOffset, FloatInsets insets)
     {
         FloatInsets newInsets = _insets + insets;
         // Floats adjoining the parent's current strut also adjoin this block's top strut
@@ -70,6 +94,11 @@ public sealed class BlockContext
     /// <summary>Whether this is the root of its block formatting context.</summary>
     public bool IsBfcRoot() => _isRoot;
 
+    /// <summary>
+    /// Set the width of the whole block formatting context, which positions relative to its right edge (right
+    /// floats) are resolved against. Only the root block calls this: a block within the formatting context gets
+    /// a <see cref="SubContext(float, FloatInsets)"/> with insets instead.
+    /// </summary>
     public void SetWidth(float availableWidth) => _bfc.FloatContext.SetWidth(availableWidth);
 
     public void ApplyContentBoxInset(float[] contentBoxXInsets) => ApplyContentBoxInset(FloatInsets.FromArray(contentBoxXInsets));
@@ -78,18 +107,20 @@ public sealed class BlockContext
     /// Set the x-axis content-box insets of the context: the difference between the border-box and the
     /// content-box of the box (padding + border + scrollbar gutter).
     /// </summary>
-    internal void ApplyContentBoxInset(FloatInsets contentBoxXInsets) => _contentBoxInsets = _insets + contentBoxXInsets;
+    public void ApplyContentBoxInset(FloatInsets contentBoxXInsets) => _contentBoxInsets = _insets + contentBoxXInsets;
 
+    /// <summary>Whether the block formatting context contains any floats.</summary>
     public bool HasFloats() => _bfc.FloatContext.HasFloats();
 
+    /// <summary>Whether the block formatting context contains any floats that extend below <paramref name="minY"/>.</summary>
     public bool HasActiveFloats(float minY) => _bfc.FloatContext.HasActiveFloats(minY + _yOffset);
 
-    // Delegates with id 0: the 0.1.0 API has no caller-defined float id.
+    /// <summary>Position a floated box with the context. The box gets the id 0.</summary>
     public Point<float> PlaceFloatedBox(Size<float> floatedBox, float minY, FloatDirection direction, Clear clear, bool adjoinsUnresolvedStrut) =>
         PlaceFloatedBox(0, floatedBox, minY, direction, clear, adjoinsUnresolvedStrut);
 
     /// <summary>Position a floated box with the context. <paramref name="id"/> identifies the box in <see cref="FloatsPlacedSince"/>.</summary>
-    internal Point<float> PlaceFloatedBox(ulong id, Size<float> floatedBox, float minY, FloatDirection direction, Clear clear, bool adjoinsUnresolvedStrut)
+    public Point<float> PlaceFloatedBox(ulong id, Size<float> floatedBox, float minY, FloatDirection direction, Clear clear, bool adjoinsUnresolvedStrut)
     {
         if (adjoinsUnresolvedStrut)
         {
@@ -104,27 +135,30 @@ public sealed class BlockContext
     }
 
     /// <summary>A mark of the floats placed in the Block Formatting Context so far, for <see cref="FloatsPlacedSince"/>.</summary>
-    internal FloatMark FloatMark() => new(_bfc.FloatContext.LeftFloats().Count, _bfc.FloatContext.RightFloats().Count);
+    public FloatMark FloatMark() => new(_bfc.FloatContext.LeftFloats().Count, _bfc.FloatContext.RightFloats().Count);
 
     /// <summary>
     /// The id and position of each floated box placed since <paramref name="mark"/> was taken: left floats in the
     /// order they were placed, then right floats. Positions are relative to this block, as returned by
     /// <see cref="PlaceFloatedBox(ulong, Size{float}, float, FloatDirection, Clear, bool)"/>.
     /// </summary>
-    internal IEnumerable<(ulong Id, Point<float> Position)> FloatsPlacedSince(FloatMark mark)
+    public IEnumerable<(ulong Id, Point<float> Position)> FloatsPlacedSince(FloatMark mark)
     {
+        // A list, not an iterator: the result must not change when floats are placed after the call.
+        List<(ulong, Point<float>)> placedSince = new();
         FloatContext floatContext = _bfc.FloatContext;
         IReadOnlyList<PlacedFloatedBox> left = floatContext.LeftFloats();
         for (int i = mark.Left; i < left.Count; i++)
         {
-            yield return PlacedSince(left[i], FloatDirection.Left);
+            placedSince.Add(PlacedSince(left[i], FloatDirection.Left));
         }
 
         IReadOnlyList<PlacedFloatedBox> right = floatContext.RightFloats();
         for (int i = mark.Right; i < right.Count; i++)
         {
-            yield return PlacedSince(right[i], FloatDirection.Right);
+            placedSince.Add(PlacedSince(right[i], FloatDirection.Right));
         }
+        return placedSince;
 
         (ulong, Point<float>) PlacedSince(PlacedFloatedBox placed, FloatDirection direction)
         {
@@ -133,11 +167,18 @@ public sealed class BlockContext
         }
     }
 
-    // Delegates with height 0: avoids the floats beside the content's top edge only, as in 0.1.0.
+    /// <summary>
+    /// Search a space suitable for laying out non-floated content of height 0 into: the slot avoids the floats
+    /// beside its top edge only.
+    /// </summary>
     public ContentSlot FindContentSlot(float minY, Clear clear, int? after) => FindContentSlot(minY, 0f, clear, after);
 
-    /// <summary>Search a space suitable for laying out non-floated content of the given height into.</summary>
-    internal ContentSlot FindContentSlot(float minY, float height, Clear clear, int? after)
+    /// <summary>
+    /// Search a space suitable for laying out non-floated content of the given height into
+    /// (see <see cref="FloatContext.FindContentSlot(float, float, FloatInsets, Clear, int?)"/> for the slot's width
+    /// and <paramref name="after"/>).
+    /// </summary>
+    public ContentSlot FindContentSlot(float minY, float height, Clear clear, int? after)
     {
         ContentSlot slot = _bfc.FloatContext.FindContentSlot(minY + _yOffset, height, _contentBoxInsets, clear, after);
         slot.Y -= _yOffset;
@@ -145,7 +186,10 @@ public sealed class BlockContext
         return slot;
     }
 
-    // Delegates with min height 0: avoids the floats beside the box's top edge only, as in 0.1.0.
+    /// <summary>
+    /// Search a space suitable for laying out a box that establishes an independent formatting context into, with
+    /// a minimum height of 0: the box avoids the floats beside its top edge only.
+    /// </summary>
     public BfcSlot FindBfcSlot(float minY, float[] margins, Direction direction, Clear clear, int? after) =>
         FindBfcSlot(minY, 0f, FloatInsets.FromArray(margins), direction, clear, after);
 
@@ -153,7 +197,7 @@ public sealed class BlockContext
     /// Search a space suitable for laying out a box that establishes an independent formatting context into
     /// (see <see cref="FloatContext.FindBfcSlot(float, float, FloatInsets, FloatInsets, Direction, Clear, int?)"/>).
     /// </summary>
-    internal BfcSlot FindBfcSlot(float minY, float minHeight, FloatInsets margins, Direction direction, Clear clear, int? after)
+    public BfcSlot FindBfcSlot(float minY, float minHeight, FloatInsets margins, Direction direction, Clear clear, int? after)
     {
         BfcSlot slot = _bfc.FloatContext.FindBfcSlot(minY + _yOffset, minHeight, _contentBoxInsets, margins, direction, clear, after);
         slot.Y -= _yOffset;
@@ -161,6 +205,7 @@ public sealed class BlockContext
         return slot;
     }
 
+    /// <summary>The bottom of the lowest float that <paramref name="clear"/> clears, if there is one.</summary>
     public float? ClearedThreshold(Clear clear) => _bfc.FloatContext.ClearedThreshold(clear) - _yOffset;
 
     /// <summary>Whether a float on the side(s) cleared by <paramref name="clear"/> adjoins the current margin-collapse strut.</summary>
@@ -186,9 +231,17 @@ public sealed class BlockContext
 
     internal bool[] TopAdjoiningFloats() => _topAdjoiningFloats ?? _adjoiningFloats;
 
+    /// <summary>
+    /// Update the height that descendant floats consume with the height that floats consume within a child
+    /// (<paramref name="childContribution"/> is relative to this block's border-top).
+    /// </summary>
     public void AddChildFloatedContentHeightContribution(float childContribution) =>
         _floatContentContribution = MathHelpers.Max(_floatContentContribution, childContribution);
 
+    /// <summary>
+    /// The height that descendant floats consume, relative to this block's border-top:
+    /// <see cref="float.NegativeInfinity"/> when the block's subtree has placed no floats.
+    /// </summary>
     public float FloatedContentHeightContribution() => _floatContentContribution;
 }
 

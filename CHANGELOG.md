@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   throws `CssParseException`, a `FormatException`. The grammar follows taffy's `main` branch, including the
   validation fixes made after 0.17.0 (#1526, #1527, #1528). The tokenizer is written from CSS Syntax Level 3; the
   `cssparser` crate taffy uses is not ported.
+- The float layout API that taffy 0.16.0 and 0.17.0 made public, for custom trees that place floats or lay out
+  content around them: `FloatInsets`, `FloatMark`, `BfcSlot.Height`, `PlacedFloatedBox.Id`,
+  `FloatDirection.Opposite`, `FloatContext.Clone`, `BlockContext.FloatMark`/`FloatsPlacedSince`, and overloads that
+  take a float id, the height the content needs beside the floats, and `FloatInsets` in place of `float[]`:
+  `PlaceFloatedBox`, `FindContentSlot` and `FindBfcSlot` on `BlockContext` and `FloatContext`, `SubContext` and
+  `ApplyContentBoxInset` on `BlockContext`. The 0.1.0 overloads stay.
 - Package icon.
 
 ## [0.2.0] - 2026-12-22

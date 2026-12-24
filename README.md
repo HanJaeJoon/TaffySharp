@@ -112,6 +112,13 @@ taffy's, which is narrower than CSS:
   positioned against its containing block, the nearest ancestor with a non-static `Position` (or the root), and its
   `Layout.Location` is relative to that ancestor, not to its parent. A renderer that sums parent offsets must use
   `tree.HoistedChildren(node)`, which lists the out-of-flow boxes each containing block positioned.
+- **The layout cache does not know about floats** (as in taffy). When a float changes, a box beside it that is not
+  itself dirty keeps its old position and width. Call `tree.MarkDirty` on the boxes that have to move (their
+  ancestors are marked with them) before `ComputeLayout`.
+- **Floats in a custom tree.** A node of your own tree gets the `BlockContext` of its block formatting context in
+  `ILayoutBlockContainer.ComputeBlockChildLayout`. It places floats with `PlaceFloatedBox` and finds the space for
+  each line beside the floats with `FindContentSlot`; the remarks on `BlockContext` have the details. A `TaffyTree`
+  measure function does not get the context, so text measured there does not wrap around floats.
 - **Nesting depth is limited by the thread's stack.** Layout is recursive and uses about 8 KB of stack per nesting
   level, so a 1 MB thread handles roughly 100-120 levels. A deeper tree overflows the stack, which terminates the
   process. Lay out deep trees (generated UIs, nested comment threads, tree views) on a thread with a larger stack:

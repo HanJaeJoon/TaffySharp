@@ -36,6 +36,6 @@ public static class FloatExtensions
     };
 
     /// <summary>The opposite side: <c>Right</c> for <c>Left</c> and <c>Left</c> for <c>Right</c>.</summary>
-    internal static FloatDirection Opposite(this FloatDirection self) =>
+    public static FloatDirection Opposite(this FloatDirection self) =>
         self == TaffySharp.FloatDirection.Left ? TaffySharp.FloatDirection.Right : TaffySharp.FloatDirection.Left;
 }

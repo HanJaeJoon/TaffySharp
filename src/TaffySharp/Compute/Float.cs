@@ -32,23 +32,28 @@ public struct BfcSlot
     public float StretchWidth;
     /// <summary>
     /// How far down from the slot's top its widths stay valid: a box taller than this may be beside further floats.
-    /// (Upstream's public <c>BfcSlot::height</c>; internal to keep the 0.1.0 public API.)
     /// </summary>
-    internal float Height;
+    public float Height;
 }
 
 /// <summary>A floated box that has been placed within a <see cref="FloatContext"/>.</summary>
 public struct PlacedFloatedBox
 {
+    /// <summary>The width of the box.</summary>
     public float Width;
+    /// <summary>The height of the box.</summary>
     public float Height;
+    /// <summary>
+    /// Horizontal distance from the edge of the container that the box is floated towards (distance from the left
+    /// for left floats, from the right for right floats).
+    /// </summary>
     public float XInset;
+    /// <summary>Vertical distance from the top edge of the container.</summary>
     public float Y;
     /// <summary>
-    /// The caller-defined id that the box was placed with.
-    /// (Upstream's public <c>PlacedFloatedBox::id</c>; internal to keep the 0.1.0 public API.)
+    /// The caller-defined id that the box was placed with (0 when it was placed without one).
     /// </summary>
-    internal ulong Id;
+    public ulong Id;
 }
 
 internal static class FloatConstants
@@ -64,9 +69,9 @@ internal static class FloatConstants
 /// <summary>
 /// The distances that a horizontal band of space is inset from the left and right edges of a
 /// container. Used for the space taken up by floats, and for the position of a containing block
-/// within a block formatting context. (Upstream's public <c>taffy::FloatInsets</c>.)
+/// within a block formatting context.
 /// </summary>
-internal struct FloatInsets
+public struct FloatInsets : IEquatable<FloatInsets>
 {
     /// <summary>The inset from the left edge.</summary>
     public float Left;
@@ -80,7 +85,7 @@ internal struct FloatInsets
     /// A containing block can extend beyond the BFC, so a real float edge can have a zero or
     /// negative inset. An empty side must leave any such inset unchanged when combining segments with <c>max</c>.
     /// </summary>
-    public static readonly FloatInsets NoFloats = new(float.NegativeInfinity, float.NegativeInfinity);
+    internal static readonly FloatInsets NoFloats = new(float.NegativeInfinity, float.NegativeInfinity);
 
     public FloatInsets(float left, float right)
     {
@@ -88,8 +93,8 @@ internal struct FloatInsets
         Right = right;
     }
 
-    /// <summary>Convert the <c>[left, right]</c> array form used by the public API.</summary>
-    public static FloatInsets FromArray(float[] insets) => new(insets[0], insets[1]);
+    /// <summary>Convert the <c>[left, right]</c> array form of the 0.1.0 API.</summary>
+    internal static FloatInsets FromArray(float[] insets) => new(insets[0], insets[1]);
 
     /// <summary>The inset on the side that a box floated in <paramref name="direction"/> is floated towards.</summary>
     public float this[FloatDirection direction]
@@ -115,12 +120,22 @@ internal struct FloatInsets
     public readonly FloatInsets Max(FloatInsets other) => new(MathHelpers.Max(Left, other.Left), MathHelpers.Max(Right, other.Right));
 
     /// <summary>Whether a float occupies horizontal space on this side.</summary>
-    public readonly bool HasFloat(FloatDirection side) => this[side] != float.NegativeInfinity;
+    internal readonly bool HasFloat(FloatDirection side) => this[side] != float.NegativeInfinity;
 
     /// <summary>Whether either edge would narrow the space left by <paramref name="other"/>.</summary>
-    public readonly bool Narrows(FloatInsets other) => Left > other.Left || Right > other.Right;
+    internal readonly bool Narrows(FloatInsets other) => Left > other.Left || Right > other.Right;
 
     public static FloatInsets operator +(FloatInsets a, FloatInsets b) => new(a.Left + b.Left, a.Right + b.Right);
+
+    public readonly bool Equals(FloatInsets other) => Left.Equals(other.Left) && Right.Equals(other.Right);
+
+    public override readonly bool Equals(object? obj) => obj is FloatInsets other && Equals(other);
+
+    public override readonly int GetHashCode() => (Left, Right).GetHashCode();
+
+    public static bool operator ==(FloatInsets a, FloatInsets b) => a.Equals(b);
+
+    public static bool operator !=(FloatInsets a, FloatInsets b) => !a.Equals(b);
 }
 
 /// <summary>A non-overlapping horizontal segment of the Block Formatting Context container.</summary>
@@ -194,16 +209,38 @@ public sealed class FloatContext
     {
     }
 
+    /// <summary>A copy that shares no state with this context, e.g. to place floats and then back out.</summary>
+    public FloatContext Clone()
+    {
+        FloatContext clone = new() { _availableWidth = _availableWidth, _hasFloats = _hasFloats, _floatCeiling = _floatCeiling };
+        clone._leftFloats.AddRange(_leftFloats);
+        clone._rightFloats.AddRange(_rightFloats);
+        foreach (Segment segment in _segments)
+        {
+            clone._segments.Add(new Segment { YStart = segment.YStart, YEnd = segment.YEnd, Insets = segment.Insets });
+        }
+        _lastPlacedStart.CopyTo(clone._lastPlacedStart, 0);
+        _lastPlacedEnd.CopyTo(clone._lastPlacedEnd, 0);
+        _clearBottoms.CopyTo(clone._clearBottoms, 0);
+        return clone;
+    }
+
     /// <summary>Whether any float has been placed in this context.</summary>
     public bool HasFloats() => _hasFloats;
 
     /// <summary>Whether any float extends below <paramref name="minY"/>.</summary>
     public bool HasActiveFloats(float minY) => _hasFloats && _segments.Count > 0 && _segments[_segments.Count - 1].YEnd > minY;
 
+    /// <summary>
+    /// Set the width of the block formatting context, which positions relative to its right edge (right floats)
+    /// are resolved against. It is 0 until set.
+    /// </summary>
     public void SetWidth(float availableWidth) => _availableWidth = availableWidth;
 
+    /// <summary>The left floats in the order they were placed. Positions are relative to the context.</summary>
     public IReadOnlyList<PlacedFloatedBox> LeftFloats() => _leftFloats;
 
+    /// <summary>The right floats in the order they were placed. Positions are relative to the context.</summary>
     public IReadOnlyList<PlacedFloatedBox> RightFloats() => _rightFloats;
 
     /// <summary>
@@ -249,8 +286,10 @@ public sealed class FloatContext
         _lastPlacedEnd[slot] = Math.Max(_lastPlacedEnd[slot], placementEnd);
     }
 
-    // Delegates with id 0: the 0.1.0 API has no caller-defined float id.
-    /// <summary>Place a floated box (margin box size) at or below <paramref name="minY"/>, returning its position.</summary>
+    /// <summary>
+    /// Place a floated box (margin box size) at or below <paramref name="minY"/>, returning its position.
+    /// The box gets the id 0.
+    /// </summary>
     public Point<float> PlaceFloatedBox(Size<float> floatedBox, float minY, float[] containingBlockInsets, FloatDirection direction, Clear clear) =>
         PlaceFloatedBox(0, floatedBox, minY, FloatInsets.FromArray(containingBlockInsets), direction, clear);
 
@@ -258,7 +297,7 @@ public sealed class FloatContext
     /// Position a floated box with the context, returning the (x, y) coordinates.
     /// <paramref name="id"/> is stored with the placed box and is not otherwise interpreted.
     /// </summary>
-    internal Point<float> PlaceFloatedBox(ulong id, Size<float> floatedBox, float minY, FloatInsets containingBlockInsets, FloatDirection direction, Clear clear)
+    public Point<float> PlaceFloatedBox(ulong id, Size<float> floatedBox, float minY, FloatInsets containingBlockInsets, FloatDirection direction, Clear clear)
     {
         _hasFloats = true;
         PlacedFloatedBox placedFloatedBox = PlaceFloatedBoxInner(id, floatedBox, minY, containingBlockInsets, direction, clear);
@@ -581,8 +620,10 @@ public sealed class FloatContext
         return FindStartIndex(hwm, minY);
     }
 
-    // Delegates with height 0: avoids the floats beside the content's top edge only, as in 0.1.0.
-    /// <summary>Find the highest slot (at or below <paramref name="minY"/>) for in-flow content.</summary>
+    /// <summary>
+    /// Find the highest slot (at or below <paramref name="minY"/>) for in-flow content of height 0: the slot avoids
+    /// the floats beside its top edge only.
+    /// </summary>
     public ContentSlot FindContentSlot(float minY, float[] containingBlockInsets, Clear clear, int? after) =>
         FindContentSlot(minY, 0f, FloatInsets.FromArray(containingBlockInsets), clear, after);
 
@@ -591,7 +632,13 @@ public sealed class FloatContext
     /// beside any part of <paramref name="height"/> below its top edge (a line box is shortened by every float its
     /// vertical extent intersects). The slot's height is how far down from its top edge its width stays valid.
     /// </summary>
-    internal ContentSlot FindContentSlot(float minY, float height, FloatInsets containingBlockInsets, Clear clear, int? after)
+    /// <remarks>
+    /// The slot's width can be smaller than the content, or negative: the content does not fit there. Search again
+    /// below it by passing the slot's <see cref="ContentSlot.SegmentId"/> as <paramref name="after"/>
+    /// (<see langword="null"/> searches from <paramref name="minY"/>). A segment id is valid until the next float
+    /// is placed.
+    /// </remarks>
+    public ContentSlot FindContentSlot(float minY, float height, FloatInsets containingBlockInsets, Clear clear, int? after)
     {
         // Subtract each inset separately (here and below): `- insets.Sum()` rounds differently for large values
         if (!HasActiveFloats(minY))
@@ -656,8 +703,10 @@ public sealed class FloatContext
         };
     }
 
-    // Delegates with min height 0: avoids the floats beside the box's top edge only, as in 0.1.0.
-    /// <summary>Find the highest slot (at or below <paramref name="minY"/>) for a box that establishes a new block formatting context.</summary>
+    /// <summary>
+    /// Find the highest slot (at or below <paramref name="minY"/>) for a box that establishes a new block formatting
+    /// context, with a minimum height of 0: the box avoids the floats beside its top edge only.
+    /// </summary>
     public BfcSlot FindBfcSlot(float minY, float[] containingBlockInsets, float[] margins, Direction direction, Clear clear, int? after) =>
         FindBfcSlot(minY, 0f, FloatInsets.FromArray(containingBlockInsets), FloatInsets.FromArray(margins), direction, clear, after);
 
@@ -667,7 +716,12 @@ public sealed class FloatContext
     /// block's content edges and may overlap floats. The box must not overlap floats beside any part of
     /// <paramref name="minHeight"/> (a lower bound on the height of its border box) below its top edge.
     /// </summary>
-    internal BfcSlot FindBfcSlot(float minY, float minHeight, FloatInsets containingBlockInsets, FloatInsets margins, Direction direction, Clear clear, int? after)
+    /// <remarks>
+    /// When the box turns out not to fit the slot, search again below it by passing the slot's
+    /// <see cref="BfcSlot.SegmentId"/> as <paramref name="after"/> (<see langword="null"/> searches from
+    /// <paramref name="minY"/>). A segment id is valid until the next float is placed.
+    /// </remarks>
+    public BfcSlot FindBfcSlot(float minY, float minHeight, FloatInsets containingBlockInsets, FloatInsets margins, Direction direction, Clear clear, int? after)
     {
         FloatInsets marginInsets = containingBlockInsets + margins;
         float noFloatWidth = _availableWidth - marginInsets.Left - marginInsets.Right;
