@@ -56,12 +56,51 @@ tree.ComputeLayoutWithMeasure(text, Size.MaxContent, (inputs, node, context, sty
 
 The API mirrors taffy's: `Style` has the same properties (in PascalCase), percentages are fractions (`0.5f` is 50%),
 and the low-level `Compute.*` functions and tree interfaces let you run the algorithms on your own tree type.
-Not ported: CSS string parsing (taffy's `parse` feature) and serde support.
+Not ported: serde support.
 
 `Rect.FromLength`/`FromPercent` and `Size.FromLengths`/`FromPercent` build `Dimension` values (for `Size`, `MinSize`,
 `MaxSize`). The other length types have their own helpers: `Rect.LengthPercentageFromLength` for `Padding` and `Border`,
 `Rect.LengthPercentageAutoFromLength` for `Margin` and `Inset`, `Size.LengthPercentageFromLengths` for `Gap`
 (plus the `...FromPercent` variants).
+
+### Parsing CSS values
+
+`Css` builds style values from CSS text, like taffy's `parse` feature:
+
+``` c#
+NodeId item = tree.NewLeaf(new Style
+{
+    GridColumn = new Line<GridPlacement>(Css.Parse<GridPlacement>("main"), Css.Parse<GridPlacement>("span 2")),
+});
+
+NodeId grid = tree.NewWithChildren(new Style
+{
+    Display = Css.Parse<Display>("grid"),
+    Size = new Size<Dimension>(Css.Parse<Dimension>("300px"), Css.Parse<Dimension>("auto")),
+    GridTemplateColumns = Css.ParseGridTemplate("[side] 100px [main] repeat(2, 1fr)", out List<List<string>> columnNames),
+    GridTemplateColumnNames = columnNames,
+    GridAutoRows = Css.ParseGridAutoTracks("40px"),
+}, item);
+```
+
+`Css.Parse<T>` throws `CssParseException` (a `FormatException`) for text that is not a value of the type, and
+`Css.TryParse<T>` returns `false`. It parses one value at a time, not declarations or stylesheets, and the grammar is
+taffy's, which is narrower than CSS:
+
+- Lengths need the unit `px`: `"10px"` and `"50%"` parse, `"0"` and `"1em"` do not. There is no `calc()`.
+- `px`, `fr`, the length and track keywords (`auto`, `min-content`, `auto-fill`, ...) and `fit-content()` must be
+  lowercase. The keywords of the enum types, the alignment types and `GridPlacement`, and `minmax()` and `repeat()`,
+  are matched without regard to case.
+- `AlignItems` also parses `justify-items`, `align-self` and `justify-self`, and `AlignContent` also parses
+  `justify-content`. `auto` is not a value of either: leave the property `null`.
+- `Css.Parse<AvailableSpace>` takes a number, `min-content` or `max-content`. A unit is allowed and ignored
+  (`"100"`, `"100px"` and `"100vh"` are all 100).
+- Each type has only taffy's keywords: `TextAlign` has no `left` or `center`, `Overflow` has no `auto`, and `none`
+  is not a size (`max-width: none` is `Dimension.Auto`). Shorthands (`margin: 10px auto`, `grid-column: 2 / span 2`)
+  are yours to split.
+- Values are not checked beyond the grammar: negative lengths parse everywhere but in track sizes, and a number too
+  large for a `float` (`"1e39px"`) becomes infinite, which makes layout return infinite or NaN positions. Check the
+  values of text you do not trust.
 
 ### Things to know
 

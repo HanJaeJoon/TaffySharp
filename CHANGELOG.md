@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Css`, a port of taffy's `parse` feature: `Css.Parse<T>` and `Css.TryParse<T>` build a style value from its CSS
+  text (`Dimension`, `LengthPercentage`, `LengthPercentageAuto`, `AvailableSpace`, the keyword enums, `AlignItems`,
+  `AlignContent`, `Contain`, `GridAutoFlow`, `GridPlacement` and the track sizing types), and `Css.ParseGridTemplate`
+  and `Css.ParseGridAutoTracks` (with `TryParse...` forms) build track lists and their line names. Invalid text
+  throws `CssParseException`, a `FormatException`. The grammar follows taffy's `main` branch, including the
+  validation fixes made after 0.17.0 (#1526, #1527, #1528). The tokenizer is written from CSS Syntax Level 3; the
+  `cssparser` crate taffy uses is not ported.
 - Package icon.
 
 ## [0.2.0] - 2026-12-22
