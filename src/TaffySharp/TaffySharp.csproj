@@ -22,7 +22,7 @@
     <PackageReleaseNotes>See https://github.com/HanJaeJoon/TaffySharp/blob/main/CHANGELOG.md</PackageReleaseNotes>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>0.2.0</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion>0.3.0</PackageValidationBaselineVersion>
 
     <!-- SourceLink: lets package consumers step into the GitHub sources while debugging -->
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
