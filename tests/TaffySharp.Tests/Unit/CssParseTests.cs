@@ -541,4 +541,21 @@ public class CssParseTests
         Layout layout = tree.Layout(item);
         Assert.Equal((100f, 0f, 200f, 40f), (layout.Location.X, layout.Location.Y, layout.Size.Width, layout.Size.Height));
     }
+
+    [Fact]
+    public void lengths_print_without_regard_to_culture()
+    {
+        System.Globalization.CultureInfo culture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+            Assert.Equal("1.5px", Dimension.Length(1.5f).ToString());
+            Assert.Equal("12.5%", LengthPercentage.Percent(0.125f).ToString());
+            Assert.Equal(Dimension.Length(1.5f), Css.Parse<Dimension>(Dimension.Length(1.5f).ToString()));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+        }
+    }
 }
