@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Style.CopyFrom` makes a style equal to another one without allocating.
+- `Compute.ComputeCachedLayout` and `AvailableSpace.MapDefiniteValue` have overloads that take a state, so that a
+  static lambda can be passed.
+
+### Changed
+
+- Laying a tree out again allocates far less: flex items, lines and candidate lists are kept per thread and used again,
+  and the algorithms pass no closures. A flex tree with one changed leaf allocates nothing.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

@@ -199,3 +199,16 @@ internal static class LayoutPartialTreeExtensions
     /// <summary>Alias to <see cref="ILayoutPartialTree.ResolveCalcValue"/> with a shorter name.</summary>
     public static float Calc(this ILayoutPartialTree tree, object val, float basis) => tree.ResolveCalcValue(val, basis);
 }
+
+/// <summary>A tree that keeps <see cref="ILayoutPartialTree.ResolveCalcValue"/> as a delegate.</summary>
+internal interface ICalcResolver
+{
+    Func<object, float, float> CalcResolver { get; }
+}
+
+internal static class CalcResolverExtensions
+{
+    /// <summary><see cref="ILayoutPartialTree.ResolveCalcValue"/> as a delegate: that of the tree if it keeps one, else a new one.</summary>
+    public static Func<object, float, float> CalcResolver(this ILayoutPartialTree tree) =>
+        tree is ICalcResolver keeper ? keeper.CalcResolver : tree.ResolveCalcValue;
+}

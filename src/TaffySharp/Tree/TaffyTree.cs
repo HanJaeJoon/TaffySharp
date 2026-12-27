@@ -40,6 +40,9 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
     internal readonly SlotMap<NodeData> Nodes;
     internal bool UseRounding = true;
 
+    /// <summary>That of the last layout, for the next one with the same measure function.</summary>
+    private TaffyView<TNodeContext>? _view;
+
     /// <summary>Creates a new TaffyTree.</summary>
     public TaffyTree()
         : this(16)
@@ -331,7 +334,7 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
         }
 
         bool useRounding = UseRounding;
-        TaffyView<TNodeContext> taffyView = new(this, measureFunction);
+        TaffyView<TNodeContext> taffyView = _view is { } view && view.Measures(measureFunction) ? view : _view = new(this, measureFunction);
         Compute.ComputeRootLayout(taffyView, nodeId, availableSpace);
         if (useRounding)
         {
@@ -408,7 +411,7 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
 }
 
 /// <summary>View over a <see cref="TaffyTree{TNodeContext}"/> and a measure function that implements the layout interfaces.</summary>
-internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTree, ILayoutBlockContainer,
+internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTree, ILayoutBlockContainer, ICalcResolver,
     ILayoutFlexboxContainer, ILayoutGridContainer, IRoundTree
 {
     private readonly TaffyTree<TNodeContext> _taffy;
@@ -418,7 +421,12 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
     {
         _taffy = taffy;
         _measureFunction = measureFunction;
+        CalcResolver = ResolveCalcValue;
     }
+
+    public Func<object, float, float> CalcResolver { get; }
+
+    public bool Measures(Func<LayoutInput, NodeId, TNodeContext?, Style, LayoutOutput> measureFunction) => ReferenceEquals(_measureFunction, measureFunction);
 
     private TaffyTree<TNodeContext>.NodeData Node(NodeId id) => _taffy.Nodes[id];
 
@@ -436,7 +444,7 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
         }
 
         // Check the cache for an entry matching the node and inputs, computing (and caching) a new result if there is none
-        return Compute.ComputeCachedLayout(this, nodeId, inputs, (tree, node, nodeInputs) =>
+        return Compute.ComputeCachedLayout(this, nodeId, inputs, blockCtx, static (tree, node, nodeInputs, blockCtx) =>
         {
             TaffyTree<TNodeContext>.NodeData data = tree.Node(node);
             Display displayMode = data.Style.Display;

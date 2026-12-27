@@ -61,7 +61,7 @@ public static partial class Compute
         // *horizontal* space to be reserved for a scrollbar
         Point<Overflow> overflow = style.Overflow;
         float scrollbarWidth = style.ScrollbarWidth;
-        Point<float> scrollbarGutter = overflow.Transpose().Map(o => o == Overflow.Scroll ? scrollbarWidth : 0f);
+        Point<float> scrollbarGutter = new(overflow.Y == Overflow.Scroll ? scrollbarWidth : 0f, overflow.X == Overflow.Scroll ? scrollbarWidth : 0f);
         // TODO: make side configurable based on the direction property
         Rect<float> contentBoxInset = paddingBorder;
         contentBoxInset.Right += scrollbarGutter.X;
@@ -92,10 +92,10 @@ public static partial class Compute
         Size<AvailableSpace> measureAvailableSpace = new(
             availableSpace.Width
                 .MaybeSet(nodeSize.Width)
-                .MapDefiniteValue(size => size.MaybeClamp(nodeMinSize.Width, nodeMaxSize.Width) - contentBoxInset.HorizontalAxisSum()),
+                .MapDefiniteValue((nodeMinSize.Width, nodeMaxSize.Width, contentBoxInset.HorizontalAxisSum()), static (size, s) => size.MaybeClamp(s.Item1, s.Item2) - s.Item3),
             availableSpace.Height
                 .MaybeSet(nodeSize.Height)
-                .MapDefiniteValue(size => size.MaybeClamp(nodeMinSize.Height, nodeMaxSize.Height) - contentBoxInset.VerticalAxisSum()));
+                .MapDefiniteValue((nodeMinSize.Height, nodeMaxSize.Height, contentBoxInset.VerticalAxisSum()), static (size, s) => size.MaybeClamp(s.Item1, s.Item2) - s.Item3));
 
         // Measure node
         Size<float> measuredSize = measureFunction(
