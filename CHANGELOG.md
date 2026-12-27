@@ -18,6 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Laying a tree out again allocates far less: flex items, lines and candidate lists are kept per thread and used again,
   and the algorithms pass no closures. A flex tree with one changed leaf allocates nothing.
 
+### Fixed
+
+These differ from taffy, whose cache has the same limits. A `TaffyTree` that is changed now lays out as a new tree with
+the same styles does:
+
+- Boxes beside a changed float move, and floats in a block that did not change still count for the boxes after it.
+  `MarkDirty` is not needed for them any more.
+- The cache compares the height of the parent too, not only its width.
+- A node whose measurement was not cached still marks its ancestors as dirty.
+- A node whose children were laid out while it was only measured (floats, baselines) is laid out again.
+- A container that was a grid no longer places absolute boxes by its old tracks.
+- A containing block smaller than its own border counts as 0 for the boxes in it, not as a negative size.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

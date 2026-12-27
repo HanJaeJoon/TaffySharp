@@ -30,6 +30,9 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
         public TNodeContext? Context;
         public readonly List<NodeId> HoistedChildren = new();
         public readonly Cache Cache = new();
+
+        /// <summary>Its cached layout was made among floats that it shares with its siblings.</summary>
+        public bool SharesFloats;
         public DetailedLayoutInfo DetailedLayoutInfo = TaffySharp.DetailedLayoutInfo.None;
         public List<NodeId> Children = new();
         public NodeId? Parent;
@@ -417,6 +420,9 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
     private readonly TaffyTree<TNodeContext> _taffy;
     private readonly Func<LayoutInput, NodeId, TNodeContext?, Style, LayoutOutput> _measureFunction;
 
+    /// <summary>How many nodes laid out their children so far.</summary>
+    private int _laidOut;
+
     public TaffyView(TaffyTree<TNodeContext> taffy, Func<LayoutInput, NodeId, TNodeContext?, Style, LayoutOutput> measureFunction)
     {
         _taffy = taffy;
@@ -444,11 +450,27 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
         }
 
         // Check the cache for an entry matching the node and inputs, computing (and caching) a new result if there is none
-        return Compute.ComputeCachedLayout(this, nodeId, inputs, blockCtx, static (tree, node, nodeInputs, blockCtx) =>
+        // Taffy's cache knows nothing of the floats that a block shares with its siblings: not those before it, nor those
+        // that it adds for the ones after it.
+        TaffyTree<TNodeContext>.NodeData shared = Node(nodeId);
+        if (shared.SharesFloats || blockCtx is not null && blockCtx.HasFloats())
+        {
+            shared.Cache.Clear();
+        }
+
+        LayoutOutput result = Compute.ComputeCachedLayout(this, nodeId, inputs, blockCtx, static (tree, node, nodeInputs, blockCtx) =>
         {
             TaffyTree<TNodeContext>.NodeData data = tree.Node(node);
             Display displayMode = data.Style.Display;
             bool hasChildren = data.Children.Count > 0;
+
+            // Taffy keeps the tracks of a grid that is none any more, and places absolute boxes by them.
+            if (displayMode != Display.Grid)
+            {
+                data.DetailedLayoutInfo = DetailedLayoutInfo.None;
+            }
+
+            int laidOut = tree._laidOut;
 
             // Dispatch to a layout algorithm based on the node's display style and whether the node has children or not.
             LayoutOutput output;
@@ -480,10 +502,23 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
             if (nodeInputs.RunMode == RunMode.PerformLayout)
             {
                 Compute.ComputeOofLayout(tree, node, ref output);
+                if (hasChildren)
+                {
+                    tree._laidOut++;
+                }
+            }
+            else if (laidOut != tree._laidOut)
+            {
+                // Floats, and children whose baselines are aligned, are laid out also while their parent is only measured.
+                // What is in them is then as it was measured, so that the layout which the parent has in its cache is not
+                // that of the tree any more (as in Taffy).
+                data.Cache.ForgetLayout();
             }
 
             return output;
         });
+        shared.SharesFloats = blockCtx is not null && blockCtx.HasFloats();
+        return result;
     }
 
     // ITraversePartialTree
