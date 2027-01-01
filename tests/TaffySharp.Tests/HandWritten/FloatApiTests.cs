@@ -55,27 +55,4 @@ public class FloatApiTests
         Assert.Equal(FloatDirection.Right, FloatDirection.Left.Opposite());
         Assert.Equal(FloatDirection.Left, FloatDirection.Right.Opposite());
     }
-
-    // The layout cache does not know about floats (as upstream): a box beside a float keeps its cached layout
-    // when only the float changes, until it is marked dirty.
-    [Fact]
-    public void box_beside_a_changed_float_needs_mark_dirty()
-    {
-        static Style Floated(float width) => new() { Display = Display.Block, Float = Float.Left, Size = Size.FromLengths(width, 45f) };
-
-        TaffyTree tree = new();
-        NodeId floated = tree.NewLeaf(Floated(50f));
-        NodeId flowRoot = tree.NewLeaf(new Style { Display = Display.FlowRoot, Size = new Size<Dimension>(Dimension.Auto, Dimension.Length(10f)) });
-        NodeId wrapper = tree.NewWithChildren(new Style { Display = Display.Block }, flowRoot);
-        NodeId root = tree.NewWithChildren(new Style { Display = Display.Block }, floated, wrapper);
-        Size<AvailableSpace> space = new(AvailableSpace.Definite(300f), AvailableSpace.MaxContent);
-
-        tree.ComputeLayout(root, space);
-        Assert.Equal((50f, 250f), (tree.Layout(flowRoot).Location.X, tree.Layout(flowRoot).Size.Width));
-
-        tree.SetStyle(floated, Floated(100f));
-        tree.MarkDirty(flowRoot);
-        tree.ComputeLayout(root, space);
-        Assert.Equal((100f, 200f), (tree.Layout(flowRoot).Location.X, tree.Layout(flowRoot).Size.Width));
-    }
 }

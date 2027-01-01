@@ -9,7 +9,7 @@ internal static partial class FlexboxAlgorithm
         Size<float?> knownDimensions = inputs.KnownDimensions;
         Size<float?> parentSize = inputs.ParentSize;
         RunMode runMode = inputs.RunMode;
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver();
 
         IFlexboxContainerStyle style = tree.GetFlexboxContainerStyle(node);
 
@@ -91,7 +91,17 @@ internal static partial class FlexboxAlgorithm
         LayoutInput preliminaryInputs = inputs;
         preliminaryInputs.KnownDimensions = styledBasedKnownDimensions;
         preliminaryInputs.KnownDimensionsAreDefinite = knownDimensionsAreDefinite;
-        LayoutOutput output = ComputePreliminary(tree, node, preliminaryInputs);
+        FlexScratch scratch = FlexScratch.Current;
+        FlexScratch.Mark mark = scratch.Enter();
+        LayoutOutput output;
+        try
+        {
+            output = ComputePreliminary(tree, node, preliminaryInputs, scratch);
+        }
+        finally
+        {
+            scratch.Leave(mark);
+        }
 
         // Layout containment suppresses the box's baseline for baseline-alignment purposes
         if (contain.SuppressesBaseline())
@@ -103,15 +113,16 @@ internal static partial class FlexboxAlgorithm
     }
 
     /// <summary>Compute a preliminary size for an item.</summary>
-    private static LayoutOutput ComputePreliminary(ILayoutFlexboxContainer tree, NodeId node, LayoutInput inputs)
+    private static LayoutOutput ComputePreliminary(ILayoutFlexboxContainer tree, NodeId node, LayoutInput inputs, FlexScratch scratch)
     {
         Size<float?> knownDimensions = inputs.KnownDimensions;
         Size<float?> parentSize = inputs.ParentSize;
         RunMode runMode = inputs.RunMode;
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver();
 
         // Define some general constants we will need for the remainder of the algorithm.
         AlgoConstants constants = ComputeConstants(
+            scratch,
             tree,
             tree.GetFlexboxContainerStyle(node),
             knownDimensions,
@@ -122,7 +133,7 @@ internal static partial class FlexboxAlgorithm
         // from its own style and the available space.
         if (tree.ChildCount(node) == 0)
         {
-            return ComputeEmptyContainerLayout(tree, inputs, constants);
+            return ComputeEmptyContainerLayout(tree, inputs, constants, scratch);
         }
 
         // 9. Flex Layout Algorithm
@@ -130,7 +141,7 @@ internal static partial class FlexboxAlgorithm
         // 9.1. Initial Setup
 
         // 1. Generate anonymous flex items as described in section 4 Flex Items.
-        List<FlexItem> flexItems = GenerateAnonymousFlexItems(tree, node, constants);
+        List<FlexItem> flexItems = GenerateAnonymousFlexItems(tree, node, constants, scratch);
 
         // 9.2. Line Length Determination
 
@@ -147,8 +158,8 @@ internal static partial class FlexboxAlgorithm
 
         // 5. Collect flex items into flex lines.
         List<FlexLine> flexLines = constants.IsBalance
-            ? CollectBalancedFlexLines(constants, availableSpace, flexItems)
-            : CollectFlexLines(constants, availableSpace, flexItems);
+            ? CollectBalancedFlexLines(constants, availableSpace, flexItems, scratch)
+            : CollectFlexLines(constants, availableSpace, flexItems, scratch);
 
         // If container size is undefined, determine the container's main size
         // and then re-resolve gaps based on newly determined size
@@ -234,7 +245,7 @@ internal static partial class FlexboxAlgorithm
         // with candidates bubbled from in-flow children's subtrees). These are laid out by the
         // out-of-flow positioning pass (ComputeOofLayout), which runs after this algorithm.
         OofCandidates candidates = OofCandidates.None;
-        CollectOofCandidates(tree, node, constants, flexLines, ref candidates);
+        CollectOofCandidates(tree, node, constants, flexLines, ref candidates, scratch);
 
         bool isRtl = constants.LayoutDirection.IsRtl();
         Rect<float> absolutePositionInset = constants.Border.Add(new Rect<float>(
@@ -275,7 +286,16 @@ internal static partial class FlexboxAlgorithm
             }
             else
             {
-                FlexItem item = items.FirstOrDefault(i => i.ParticipatesInBaselineAlignment(constants.Dir)) ?? items[0];
+                FlexItem item = items[0];
+                foreach (FlexItem candidate in items)
+                {
+                    if (candidate.ParticipatesInBaselineAlignment(constants.Dir))
+                    {
+                        item = candidate;
+                        break;
+                    }
+                }
+
                 firstVerticalBaseline = item.Baseline;
             }
         }
@@ -290,7 +310,7 @@ internal static partial class FlexboxAlgorithm
     }
 
     /// <summary>The layout of a flex container without children.</summary>
-    private static LayoutOutput ComputeEmptyContainerLayout(ILayoutFlexboxContainer tree, LayoutInput inputs, AlgoConstants constants)
+    private static LayoutOutput ComputeEmptyContainerLayout(ILayoutFlexboxContainer tree, LayoutInput inputs, AlgoConstants constants, FlexScratch scratch)
     {
         Size<float?> knownDimensions = inputs.KnownDimensions;
         FlexDirection dir = constants.Dir;
@@ -298,7 +318,7 @@ internal static partial class FlexboxAlgorithm
         Size<AvailableSpace> availableSpace = DetermineAvailableSpace(knownDimensions, inputs.AvailableSpace, constants);
         if (constants.NodeOuterSize.Main(dir) is null)
         {
-            DetermineContainerMainSize(tree, availableSpace, new List<FlexLine>(), constants);
+            DetermineContainerMainSize(tree, availableSpace, scratch.LineList(), constants);
         }
 
         if (inputs.RunMode == RunMode.ComputeSize && dir.MainAxisIsRequestedAxis(inputs.Axis))
@@ -307,7 +327,7 @@ internal static partial class FlexboxAlgorithm
             return LayoutOutput.FromOuterSize(size);
         }
 
-        DetermineContainerCrossSize(new List<FlexLine>(), knownDimensions, constants);
+        DetermineContainerCrossSize(scratch.LineList(), knownDimensions, constants);
 
         // With no children there are no out-of-flow candidates, so the positioning area's value is
         // never read. It still has to be set: that is what makes ComputeOofLayout clear a
@@ -323,13 +343,14 @@ internal static partial class FlexboxAlgorithm
 
     /// <summary>Compute constants that can be reused during the flexbox algorithm.</summary>
     private static AlgoConstants ComputeConstants(
+        FlexScratch scratch,
         ILayoutFlexboxContainer tree,
         IFlexboxContainerStyle style,
         Size<float?> knownDimensions,
         Size<bool> knownDimensionsAreDefinite,
         Size<float?> parentSize)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver();
         FlexDirection dir = style.FlexDirection;
         bool isRow = dir.IsRow();
         bool isColumn = dir.IsColumn();
@@ -362,7 +383,7 @@ internal static partial class FlexboxAlgorithm
         // *horizontal* space to be reserved for a scrollbar
         float scrollbarWidth = style.ScrollbarWidth;
         Point<Overflow> overflow = style.Overflow;
-        Point<float> scrollbarGutter = overflow.Transpose().Map(o => o == Overflow.Scroll ? scrollbarWidth : 0f);
+        Point<float> scrollbarGutter = new(overflow.Y == Overflow.Scroll ? scrollbarWidth : 0f, overflow.X == Overflow.Scroll ? scrollbarWidth : 0f);
         bool isScrollContainer = overflow.X.IsScrollContainer() || overflow.Y.IsScrollContainer();
 
         Rect<float> contentBoxInset = padding.Add(border);
@@ -384,44 +405,48 @@ internal static partial class FlexboxAlgorithm
         bool hasDefiniteCrossSize = knownCrossSizeIsDefinite && knownDimensions.Cross(dir).HasValue;
         Size<float> gap = style.Gap.ResolveOrZero(nodeInnerSize.Or(new Size<float?>(0f, 0f)), calc);
 
-        return new AlgoConstants
-        {
-            Dir = dir,
-            LayoutDirection = layoutDirection,
-            IsRow = isRow,
-            IsColumn = isColumn,
-            IsWrap = isWrap,
-            IsWrapReverse = isWrapReverse,
-            IsBalance = isBalance,
-            LineCount = lineCount,
-            MinSize = style.MinSize
+        AlgoConstants c = scratch.Constants();
+        c.Dir = dir;
+        c.LayoutDirection = layoutDirection;
+        c.IsRow = isRow;
+        c.IsColumn = isColumn;
+        c.IsWrap = isWrap;
+        c.IsWrapReverse = isWrapReverse;
+        c.IsBalance = isBalance;
+        c.LineCount = lineCount;
+        c.MinSize = style.MinSize
                 .MaybeResolve(parentSize, calc)
                 .MaybeApplyAspectRatio(aspectRatio)
-                .MaybeAdd(boxSizingAdjustment),
-            MaxSize = style.MaxSize
+                .MaybeAdd(boxSizingAdjustment);
+        c.MaxSize = style.MaxSize
                 .MaybeResolve(parentSize, calc)
                 .MaybeApplyAspectRatio(aspectRatio)
-                .MaybeAdd(boxSizingAdjustment),
-            Border = border,
-            Gap = gap,
-            ContentBoxInset = contentBoxInset,
-            ScrollbarGutter = scrollbarGutter,
-            IsScrollContainer = isScrollContainer,
-            AlignItems = alignItems,
-            AlignContent = alignContent,
-            JustifyContent = justifyContent,
-            NodeOuterSize = nodeOuterSize,
-            NodeInnerSize = nodeInnerSize,
-            KnownMainSizeIsDefinite = knownMainSizeIsDefinite,
-            KnownCrossSizeIsDefinite = knownCrossSizeIsDefinite,
-            HasDefiniteMainSize = hasDefiniteMainSize,
-            HasDefiniteCrossSize = hasDefiniteCrossSize,
+                .MaybeAdd(boxSizingAdjustment);
+        c.Border = border;
+        c.Gap = gap;
+        c.ContentBoxInset = contentBoxInset;
+        c.ScrollbarGutter = scrollbarGutter;
+        c.IsScrollContainer = isScrollContainer;
+        c.AlignItems = alignItems;
+        c.AlignContent = alignContent;
+        c.JustifyContent = justifyContent;
+        c.NodeOuterSize = nodeOuterSize;
+        c.NodeInnerSize = nodeInnerSize;
+        c.KnownMainSizeIsDefinite = knownMainSizeIsDefinite;
+        c.KnownCrossSizeIsDefinite = knownCrossSizeIsDefinite;
+        c.HasDefiniteMainSize = hasDefiniteMainSize;
+        c.HasDefiniteCrossSize = hasDefiniteCrossSize;
 
-            // Keep the known outer main size rather than reconstructing it from the inner size.
-            ContainerSize = Size.Zero.WithMain(dir, nodeOuterSize.Main(dir) ?? 0f),
-            InnerContainerSize = Size.Zero.WithMain(dir, nodeInnerSize.Main(dir) ?? 0f),
-        };
+        // Keep the known outer main size rather than reconstructing it from the inner size.
+        c.ContainerSize = Size.Zero.WithMain(dir, nodeOuterSize.Main(dir) ?? 0f);
+        c.InnerContainerSize = Size.Zero.WithMain(dir, nodeInnerSize.Main(dir) ?? 0f);
+        return c;
     }
+
+    /// <summary>The inset resolved against the container's inner size (no closure per item).</summary>
+    private static Rect<float?> ResolveInset(Rect<LengthPercentageAuto> inset, Size<float?> size, Func<object, float, float> calc) =>
+        new(inset.Left.MaybeResolve(size.Width, calc), inset.Right.MaybeResolve(size.Width, calc),
+            inset.Top.MaybeResolve(size.Height, calc), inset.Bottom.MaybeResolve(size.Height, calc));
 
     /// <summary>Resolve the relative inset of an item into main/cross offsets (honouring the direction).</summary>
     private static Size<float> ResolveRelativeInset(Rect<float?> inset, AlgoConstants constants)
@@ -444,9 +469,9 @@ internal static partial class FlexboxAlgorithm
     }
 
     /// <summary>Generate anonymous flex items.</summary>
-    private static List<FlexItem> GenerateAnonymousFlexItems(ILayoutFlexboxContainer tree, NodeId node, AlgoConstants constants)
+    private static List<FlexItem> GenerateAnonymousFlexItems(ILayoutFlexboxContainer tree, NodeId node, AlgoConstants constants, FlexScratch scratch)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver();
 
         // Percentage sizes of items resolve against the container's inner size, but only if that size
         // is definite. A known size which is derived from the container's own content is treated as
@@ -462,11 +487,11 @@ internal static partial class FlexboxAlgorithm
             percentResolutionSize.SetCross(constants.Dir, null);
         }
 
-        List<FlexItem> flexItems = new(tree.ChildCount(node));
-        int index = -1;
-        foreach (NodeId child in tree.ChildIds(node))
+        List<FlexItem> flexItems = scratch.ItemList();
+        int childCount = tree.ChildCount(node);
+        for (int index = 0; index < childCount; index++)
         {
-            index++;
+            NodeId child = tree.GetChildId(node, index);
             IFlexboxItemStyle childStyle = tree.GetFlexboxChildStyle(child);
             if (childStyle.Position.IsOutOfFlow() || childStyle.BoxGenerationMode == BoxGenerationMode.None)
             {
@@ -479,36 +504,35 @@ internal static partial class FlexboxAlgorithm
             Size<float> boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? padding.Add(border).SumAxes() : Size.Zero;
             Rect<LengthPercentageAuto> marginStyle = childStyle.Margin;
 
-            flexItems.Add(new FlexItem
-            {
-                Node = child,
-                Order = (uint)index,
-                Size = childStyle.Size
+            FlexItem item = scratch.Item();
+            item.Node = child;
+            item.Order = (uint)index;
+            item.Size = childStyle.Size
                     .MaybeResolve(percentResolutionSize, calc)
                     .MaybeApplyAspectRatio(aspectRatio)
-                    .MaybeAdd(boxSizingAdjustment),
-                SizeStyle = childStyle.Size,
-                MinSize = childStyle.MinSize.MaybeResolve(percentResolutionSize, calc).MaybeAdd(boxSizingAdjustment),
-                MaxSize = childStyle.MaxSize.MaybeResolve(percentResolutionSize, calc).MaybeAdd(boxSizingAdjustment),
-                AspectRatio = aspectRatio,
-                RelativeInset = childStyle.Position == Position.Relative
+                    .MaybeAdd(boxSizingAdjustment);
+            item.SizeStyle = childStyle.Size;
+            item.MinSize = childStyle.MinSize.MaybeResolve(percentResolutionSize, calc).MaybeAdd(boxSizingAdjustment);
+            item.MaxSize = childStyle.MaxSize.MaybeResolve(percentResolutionSize, calc).MaybeAdd(boxSizingAdjustment);
+            item.AspectRatio = aspectRatio;
+            item.RelativeInset = childStyle.Position == Position.Relative
                     ? ResolveRelativeInset(
-                        childStyle.Inset.ZipSize<float?, float?>(constants.NodeInnerSize, (p, s) => p.MaybeResolve(s, calc)),
+                        ResolveInset(childStyle.Inset, constants.NodeInnerSize, calc),
                         constants)
-                    : Size.Zero,
-                Margin = marginStyle.ResolveOrZero(constants.NodeInnerSize.Width, calc),
-                MarginIsAuto = marginStyle.Map(m => m.IsAuto()),
-                Padding = padding,
-                Border = border,
-                AlignSelf = ResolveNormalAlignment(childStyle.AlignSelf ?? constants.AlignItems)
-                    .ResolveSelfRelative(childStyle.Direction, constants.LayoutDirection, constants.IsColumn),
-                Overflow = childStyle.Overflow,
-                Contain = childStyle.Contain,
-                ScrollbarWidth = childStyle.ScrollbarWidth,
-                FlexGrow = childStyle.FlexGrow,
-                FlexShrink = childStyle.FlexShrink,
-                OofCandidates = OofCandidates.None,
-            });
+                    : Size.Zero;
+            item.Margin = marginStyle.ResolveOrZero(constants.NodeInnerSize.Width, calc);
+            item.MarginIsAuto = new Rect<bool>(marginStyle.Left.IsAuto(), marginStyle.Right.IsAuto(), marginStyle.Top.IsAuto(), marginStyle.Bottom.IsAuto());
+            item.Padding = padding;
+            item.Border = border;
+            item.AlignSelf = ResolveNormalAlignment(childStyle.AlignSelf ?? constants.AlignItems)
+                    .ResolveSelfRelative(childStyle.Direction, constants.LayoutDirection, constants.IsColumn);
+            item.Overflow = childStyle.Overflow;
+            item.Contain = childStyle.Contain;
+            item.ScrollbarWidth = childStyle.ScrollbarWidth;
+            item.FlexGrow = childStyle.FlexGrow;
+            item.FlexShrink = childStyle.FlexShrink;
+            item.OofCandidates = OofCandidates.None;
+            flexItems.Add(item);
         }
 
         return flexItems;
@@ -539,7 +563,7 @@ internal static partial class FlexboxAlgorithm
         Size<AvailableSpace> availableSpace,
         List<FlexItem> flexItems)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver();
         FlexDirection dir = constants.Dir;
 
         foreach (FlexItem child in flexItems)
@@ -787,13 +811,35 @@ internal static partial class FlexboxAlgorithm
         }
     }
 
-    /// <summary>A line of one item for each item (every wrapping opportunity is taken).</summary>
-    private static List<FlexLine> OneItemPerLine(List<FlexItem> flexItems)
+    /// <summary>All the items on one line.</summary>
+    private static List<FlexLine> OneLine(List<FlexItem> flexItems, FlexScratch scratch)
     {
-        List<FlexLine> lines = new(flexItems.Count);
+        List<FlexLine> lines = scratch.LineList();
+        lines.Add(scratch.Line(flexItems));
+        return lines;
+    }
+
+    /// <summary>A pooled copy of <c>flexItems[start..start+count]</c>.</summary>
+    private static List<FlexItem> Range(List<FlexItem> flexItems, int start, int count, FlexScratch scratch)
+    {
+        List<FlexItem> range = scratch.ItemList();
+        for (int i = start; i < start + count; i++)
+        {
+            range.Add(flexItems[i]);
+        }
+
+        return range;
+    }
+
+    /// <summary>A line of one item for each item (every wrapping opportunity is taken).</summary>
+    private static List<FlexLine> OneItemPerLine(List<FlexItem> flexItems, FlexScratch scratch)
+    {
+        List<FlexLine> lines = scratch.LineList();
         foreach (FlexItem item in flexItems)
         {
-            lines.Add(new FlexLine(new List<FlexItem>(1) { item }));
+            List<FlexItem> one = scratch.ItemList();
+            one.Add(item);
+            lines.Add(scratch.Line(one));
         }
 
         return lines;
@@ -826,14 +872,14 @@ internal static partial class FlexboxAlgorithm
     }
 
     /// <summary>Collect flex items into flex lines.</summary>
-    private static List<FlexLine> CollectFlexLines(AlgoConstants constants, Size<AvailableSpace> availableSpace, List<FlexItem> flexItems)
+    private static List<FlexLine> CollectFlexLines(AlgoConstants constants, Size<AvailableSpace> availableSpace, List<FlexItem> flexItems, FlexScratch scratch)
     {
         // Wrapping into multiple lines requires a definite main size. If the container's known main size
         // is derived from its own content (and is thus indefinite) then all items are collected into a
         // single flex line, matching how the container was sized under a min/max-content constraint.
         if (!constants.IsWrap || !constants.KnownMainSizeIsDefinite)
         {
-            return new List<FlexLine>(1) { new(flexItems) };
+            return OneLine(flexItems, scratch);
         }
 
         AvailableSpace mainAxisAvailableSpace = WrapMainAxisAvailableSpace(constants, availableSpace);
@@ -842,18 +888,18 @@ internal static partial class FlexboxAlgorithm
         // (at least for now - future extensions to the CSS spec may add provisions for forced wrap points)
         if (mainAxisAvailableSpace.IsMaxContent)
         {
-            return new List<FlexLine>(1) { new(flexItems) };
+            return OneLine(flexItems, scratch);
         }
 
         // If flex-wrap is Wrap and we're sizing under a min-content constraint, then we take every possible wrapping opportunity
         // and place each item in it's own line
         if (mainAxisAvailableSpace.IsMinContent)
         {
-            return OneItemPerLine(flexItems);
+            return OneItemPerLine(flexItems, scratch);
         }
 
         float mainAxisAvailable = mainAxisAvailableSpace.Value;
-        List<FlexLine> lines = new(1);
+        List<FlexLine> lines = scratch.LineList();
         float mainAxisGap = constants.Gap.Main(constants.Dir);
         int start = 0;
         while (start < flexItems.Count)
@@ -876,7 +922,7 @@ internal static partial class FlexboxAlgorithm
                 }
             }
 
-            lines.Add(new FlexLine(flexItems.GetRange(start, index)));
+            lines.Add(scratch.Line(Range(flexItems, start, index, scratch)));
             start += index;
         }
 
@@ -884,11 +930,11 @@ internal static partial class FlexboxAlgorithm
     }
 
     /// <summary>Collect flex items into balanced flex lines (<c>flex-wrap: balance</c>).</summary>
-    private static List<FlexLine> CollectBalancedFlexLines(AlgoConstants constants, Size<AvailableSpace> availableSpace, List<FlexItem> flexItems)
+    private static List<FlexLine> CollectBalancedFlexLines(AlgoConstants constants, Size<AvailableSpace> availableSpace, List<FlexItem> flexItems, FlexScratch scratch)
     {
         if (flexItems.Count == 0)
         {
-            return new List<FlexLine>(0);
+            return scratch.LineList();
         }
 
         // If the container's known main size is derived from its own content (and is thus indefinite)
@@ -903,7 +949,7 @@ internal static partial class FlexboxAlgorithm
         // min-content main size of a multi-line container is the size of its largest item)
         if (mainAxisAvailableSpace.IsMinContent)
         {
-            return OneItemPerLine(flexItems);
+            return OneItemPerLine(flexItems, scratch);
         }
 
         float lineBreakSize = mainAxisAvailableSpace.IntoOption() ?? float.PositiveInfinity;
@@ -919,7 +965,7 @@ internal static partial class FlexboxAlgorithm
         int start = 0;
         foreach (int count in itemCounts)
         {
-            lines.Add(new FlexLine(flexItems.GetRange(start, count)));
+            lines.Add(scratch.Line(Range(flexItems, start, count, scratch)));
             start += count;
         }
 
